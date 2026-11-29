@@ -1,7 +1,21 @@
 import torch
 import torch.nn as nn
 import torch.nn.functional as F
+from dataclasses import dataclass
 
+
+
+@dataclass
+class ModelConfig:
+    vocab_size: int
+    eot_id: int 
+    model_type: str = "swatransformer"
+    positional_encoding: str = "rope"
+    num_heads: int = 16
+    hidden_dim: int = 512
+    max_context_len: int = 128
+    num_blocks: int = 4
+    window_size: int = 32
 
 class BigramLanguageModel(nn.Module):
     def __init__(self, vocab_size, hidden_dim, max_context_length):
@@ -606,18 +620,18 @@ class MultiHeadSWAAttentionBlockRoPE(nn.Module):
 
 class SWATransformer(nn.Module):
     def __init__(
-        self, vocab_size, hidden_dim, max_context_length, num_heads, num_blocks, eot_id, window_size
+        self, config: ModelConfig
     ):
         super().__init__()
-        self.num_heads = num_heads
-        self.vocab_size = vocab_size
-        self.eot_id = eot_id
-        self.hidden_dim = hidden_dim
-        self.max_context_len = max_context_length
-        self.head_dim = hidden_dim // num_heads
-        self.num_blocks = num_blocks
-        self.window_size = window_size
-        assert self.head_dim * num_heads == self.hidden_dim
+        self.num_heads = config.num_heads
+        self.vocab_size = config.vocab_size
+        self.eot_id = config.eot_id
+        self.hidden_dim = config.hidden_dim
+        self.max_context_len = config.max_context_len
+        self.head_dim = self.hidden_dim // self.num_heads
+        self.num_blocks = config.num_blocks
+        self.window_size = config.window_size
+        assert self.head_dim * self.num_heads == self.hidden_dim
 
         self.token_embedding_table = nn.Embedding(self.vocab_size, self.hidden_dim)
         # self.positional_encoding = nn.Embedding(self.max_context_len, self.hidden_dim)
@@ -642,7 +656,7 @@ class SWATransformer(nn.Module):
                     context_length=self.max_context_len,
                     window_size=self.window_size
                 )
-                for _ in range(num_blocks)
+                for _ in range(self.num_blocks)
             ]
         )
         self.layer_norm_last = nn.LayerNorm(self.hidden_dim)
@@ -831,23 +845,120 @@ class MultiHeadAttentionkarpathy(nn.Module):
             dim=-1,
         )
 
+class CausalTransformerAbsolutePos(nn.Module):
+    def __init__(
+        self, config: ModelConfig
+    ):
+        super().__init__()
+        self.num_heads = config.num_heads
+        self.vocab_size = config.vocab_size
+        self.eot_id = config.eot_id
+        self.hidden_dim = config.hidden_dim
+        self.max_context_len = config.max_context_len
+        self.head_dim = self.hidden_dim // self.num_heads
+        self.num_blocks = config.num_blocks
+        assert self.head_dim * self.num_heads == self.hidden_dim
+
+        self.token_embedding_table = nn.Embedding(self.vocab_size, self.hidden_dim)
+        self.positional_encoding = nn.Embedding(self.max_context_len, self.hidden_dim)
+        self.lm_head = nn.Linear(self.hidden_dim, self.vocab_size)
+
+        self.attn_blocks = nn.ModuleList(
+            [
+                MultiHeadAttentionBlock(
+                    model_dim=self.hidden_dim,
+                    num_heads=self.num_heads,
+                    query_key_dim=self.head_dim,
+                    value_dim=self.head_dim,
+                    context_length=self.max_context_len,
+                )
+                for _ in range(self.num_blocks)
+            ]
+        )
+        self.layer_norm_last = nn.LayerNorm(self.hidden_dim)
+
+    def forward(self, batch_id_sequence, target_batch_id_sequence = None, kv_caches = None, start_pos = 0):
+        B, T = batch_id_sequence.shape
+        
+        assert start_pos + T <= self.max_context_len, f"{start_pos + T} must never exceed context length {self.max_context_len}"
+        # input and targets have both shape (B, T)
+        tok_embs = self.token_embedding_table(batch_id_sequence)
+        # Positional embedding tensor is of shape (B, T)
+        pos_embs = self.positional_encoding(
+            torch.arange(start_pos, start_pos + T, device=batch_id_sequence.device)
+        )
+        # (B, T, C) + (T, C) -> (B, T, C) (Broadcasted)
+        x = tok_embs + pos_embs
+
+        new_caches = []
+        for block_idx, attn_block in enumerate(self.attn_blocks):
+            x, cache = attn_block(x, None if kv_caches is None else kv_caches[block_idx])
+            new_caches.append(cache)
+
+        x = self.layer_norm_last(x)
+        # Now that input sequence feature is of shape (B, T, C)
+        logits = self.lm_head(x)
+        # Now the logits have shape (B, T, vocab_size)
+        if target_batch_id_sequence is None:
+            return logits, None, new_caches
+        else:
+            B, T, C = logits.shape
+
+            logits = logits.view(B * T, C)
+            targets = target_batch_id_sequence.view(B * T)
+            loss = F.cross_entropy(logits, targets)
+        return logits.cpu(), loss.cpu(), new_caches
+
+    @torch.no_grad()
+    def generate(self, input_ids, max_new_tokens):
+        kv_caches = None
+        token_pos = 0
+        drop_length = 32
+        for _ in range(max_new_tokens):
+            # logits is of shape (B, T, C)
+            if kv_caches is None:
+                logits, _, kv_caches = self(
+                    input_ids[:, -self.max_context_len :], None, kv_caches
+                )
+            else:
+                logits, _, kv_caches = self(
+                    input_ids[:, -1:], None, kv_caches, token_pos
+                )
+            # logits -> (B, C)
+            B, T, C = logits.shape
+            token_pos += T
+            if token_pos >= self.max_context_len:
+                kv_caches = None
+                input_ids = input_ids[:, drop_length:]
+                token_pos = 0
+
+            logits = logits[:, -1, :]
+            # probabilities -> (B, C)
+            probabilities = F.softmax(logits, dim=-1)
+            # idx_next -> (B,1)
+            idx_next = torch.multinomial(probabilities, num_samples=1)
+            # input_ids -> (B, T + 1)
+            input_ids = torch.concat([input_ids, idx_next], dim=-1)
+            if idx_next.item() == self.eot_id:
+                break
+        return input_ids
+
 
 class CausalTransformer(nn.Module):
     def __init__(
-        self, vocab_size, hidden_dim, max_context_length, num_heads, num_blocks, eot_id
+        self, config: ModelConfig
     ):
         super().__init__()
-        self.num_heads = num_heads
-        self.vocab_size = vocab_size
-        self.eot_id = eot_id
-        self.hidden_dim = hidden_dim
-        self.max_context_len = max_context_length
-        self.head_dim = hidden_dim // num_heads
-        self.num_blocks = num_blocks
-        assert self.head_dim * num_heads == self.hidden_dim
+        self.num_heads = config.num_heads
+        self.vocab_size = config.vocab_size
+        self.eot_id = config.eot_id
+        self.hidden_dim = config.hidden_dim
+        self.max_context_len = config.max_context_len
+        self.head_dim = self.hidden_dim // self.num_heads
+        self.num_blocks = config.num_blocks
+        assert self.head_dim * self.num_heads == self.hidden_dim
 
         self.token_embedding_table = nn.Embedding(self.vocab_size, self.hidden_dim)
-        # self.positional_encoding = nn.Embedding(self.max_context_len, self.hidden_dim)
         self.lm_head = nn.Linear(self.hidden_dim, self.vocab_size)
 
         # Rotary Position Embeddings
@@ -868,7 +979,7 @@ class CausalTransformer(nn.Module):
                     value_dim=self.head_dim,
                     context_length=self.max_context_len,
                 )
-                for _ in range(num_blocks)
+                for _ in range(self.num_blocks)
             ]
         )
         self.layer_norm_last = nn.LayerNorm(self.hidden_dim)
@@ -879,12 +990,7 @@ class CausalTransformer(nn.Module):
         assert start_pos + T <= self.max_context_len, f"{start_pos + T} must never exceed context length {self.max_context_len}"
         # input and targets have both shape (B, T)
         tok_embs = self.token_embedding_table(batch_id_sequence)
-        # Positional embedding tensor is of shape (B, T)
-        # pos_embs = self.positional_encoding(
-        #     torch.arange(start_pos, start_pos + T, device=batch_id_sequence.device)
-        # )
-        # (B, T, C) + (T, C) -> (B, T, C) (Broadcasted)
-        x = tok_embs  # + pos_embs
+        x = tok_embs
         cos_angles = self.cos_angles[:, :, start_pos : start_pos + T, :, :]
         sin_angles = self.sin_angles[:, :, start_pos : start_pos + T, :, :]
 
@@ -951,6 +1057,18 @@ class CausalTransformer(nn.Module):
                 )
                 kv_cache[layer_idx] = (keys_l, vals_l)
         return kv_cache
+
+def define_model_from_config(config: ModelConfig):
+    match (config.model_type, config.positional_encoding):
+        case ("swatransformer","rope"):
+            return SWATransformer(config)
+        case ("causaltransformer", "rope"):
+            return CausalTransformer(config)
+        case ("causaltransformer", "absolute"):
+            return CausalTransformerAbsolutePos(config)
+        case _:
+            raise ValueError("For now available model and positional encoding combinations are SWA-Rope, Causal-Rope, Causal-Abs")
+
 
 
 if __name__ == "__main__":
