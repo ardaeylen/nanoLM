@@ -695,7 +695,7 @@ class SWATransformer(nn.Module):
             loss = F.cross_entropy(logits, targets)
         return logits.cpu(), loss.cpu(), new_caches
 
-    @torch.no_grad()
+    @torch.inference_mode()
     def generate(self, input_ids, max_new_tokens):
         buffer = None
         token_pos = 0
@@ -733,12 +733,10 @@ class SWATransformer(nn.Module):
             probabilities = F.softmax(logits, dim=-1)
             # idx_next -> (B,1)
             idx_next = torch.multinomial(probabilities, num_samples=1)
+            yield idx_next.item()
             # input_ids -> (B, T + 1)
             input_ids = torch.concat([input_ids, idx_next], dim=-1)
-            if idx_next.item() == self.eot_id:
-                break
-        return input_ids
-
+            
     def rotate_cache(self, kv_cache, n_dropped):
         if kv_cache is not None:
             rotate_pos_sin = self.sin_angles[:, :, n_dropped : n_dropped + 1, :, :]
@@ -909,7 +907,7 @@ class CausalTransformerAbsolutePos(nn.Module):
             loss = F.cross_entropy(logits, targets)
         return logits.cpu(), loss.cpu(), new_caches
 
-    @torch.no_grad()
+    @torch.inference_mode()
     def generate(self, input_ids, max_new_tokens):
         kv_caches = None
         token_pos = 0
@@ -937,11 +935,10 @@ class CausalTransformerAbsolutePos(nn.Module):
             probabilities = F.softmax(logits, dim=-1)
             # idx_next -> (B,1)
             idx_next = torch.multinomial(probabilities, num_samples=1)
+            yield idx_next.item()
             # input_ids -> (B, T + 1)
             input_ids = torch.concat([input_ids, idx_next], dim=-1)
-            if idx_next.item() == self.eot_id:
-                break
-        return input_ids
+            
 
 
 class CausalTransformer(nn.Module):
@@ -1039,11 +1036,9 @@ class CausalTransformer(nn.Module):
             probabilities = F.softmax(logits, dim=-1)
             # idx_next -> (B,1)
             idx_next = torch.multinomial(probabilities, num_samples=1)
+            yield idx_next.item()
             # input_ids -> (B, T + 1)
             input_ids = torch.concat([input_ids, idx_next], dim=-1)
-            if idx_next.item() == self.eot_id:
-                break
-        return input_ids
 
     def rotate_cache(self, kv_cache, n_dropped):
         if kv_cache is not None:

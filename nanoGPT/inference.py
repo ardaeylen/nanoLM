@@ -8,9 +8,9 @@ sys.path.insert(
 import argparse
 from pathlib import Path
 from RegexTokenizer import RegexTokenizer
-from utils import load_checkpoint, load_model_config
+from utils import load_checkpoint, load_model_config, identify_model_files
 from model import define_model_from_config, ModelConfig
-
+import time
 
 def parse_inference_args():
     parser = argparse.ArgumentParser(description="Inference argument parser.")
@@ -34,28 +34,6 @@ def parse_inference_args():
         help="Number of tokens that user wants to generate.",
     )
     return parser.parse_args()
-
-
-def identify_model_files(model_run_dir):
-    script_path = Path(os.path.dirname(os.path.abspath(__file__)))
-    project_folder_path = script_path.parent
-    model_run_dir = (
-        Path(model_run_dir)
-        if os.path.isabs(model_run_dir)
-        else project_folder_path / Path(model_run_dir)
-    )
-
-    tokenizer_path = [
-        t_path for t_path in model_run_dir.glob("*tokenizer*.json") if t_path.is_file()
-    ]
-    if not (len(tokenizer_path)):
-        raise FileNotFoundError(
-            "Tokenizer config couldn't be found in model run directory. Make sure tokenizer file name match the pattern (*tokenizer*.json)"
-        )
-    tokenizer_path = tokenizer_path[0]
-    pretrained_model_path = model_run_dir / "model.pth"
-    model_config_path = model_run_dir / "model_config.json"
-    return tokenizer_path, model_config_path, pretrained_model_path
 
 
 if __name__ == "__main__":
@@ -85,11 +63,6 @@ if __name__ == "__main__":
 
     model.eval()
 
-    print(
-        tokenizer.decode(
-            model.generate(
-                torch.tensor([tokenizer_eot_token]).unsqueeze(0).to(device),
-                max_generation_tokens,
-            )[0].tolist()
-        )
-    )
+    for gen_tok_idx in model.generate(torch.tensor([tokenizer_eot_token]).unsqueeze(0).to(device), max_generation_tokens):
+        print(tokenizer.decode([gen_tok_idx]), end="", flush=True)
+        time.sleep(0.08)

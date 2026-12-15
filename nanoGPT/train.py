@@ -246,11 +246,5 @@ if __name__ == "__main__":
     loss = train(model, train_set, validation_set, train_cfg, model_saving_path)
 
     model.eval()
-    print(
-        tokenizer.decode(
-            model.generate(
-                torch.tensor([tokenizer_eot_token]).unsqueeze(0).to(args.device),
-                1000,
-            )[0].tolist()
-        )
-    )
+    for gen_tok_idx in model.generate(torch.tensor([tokenizer_eot_token]).unsqueeze(0).to(args.device), 1000):
+        print(tokenizer.decode([gen_tok_idx]), end="", flush=True)

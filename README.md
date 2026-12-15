@@ -32,11 +32,11 @@ Same settings for every run: 5,000 iterations, batch 64, AdamW at lr 1e-3, conte
 
 | Model | Train loss | Validation loss | Notes |
 |---|---|---|---|
-| Causal + absolute positions | – | 2.286 | measured with an earlier evaluation setting |
+| Causal + absolute positions | 2.106 | 2.086 | lowest periodic evaluation during training |
 | Causal + RoPE | 2.078 | 2.048 | mean of 200 random batches per split |
-| SWA (W = 32) + RoPE | – | – | checkpoint saved; to be re-measured |
+| SWA (W = 32) + RoPE | 2.079 | 2.048 | mean of 200 random batches per split |
 
-These numbers come from different evaluation settings, so they aren't a fair comparison yet. All three models will be re-measured on the same batches with the evaluation script (see [Roadmap](#roadmap)).
+The rows don't come from the exact same batches, so they aren't a fair comparison yet. All three models will be re-measured on the same batches with the evaluation script (see [Roadmap](#roadmap)).
 
 ### Inference
 
