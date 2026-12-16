@@ -169,5 +169,5 @@ if __name__ == "__main__":
                 prof.step()
                 DeviceTimer.record_all_timers(device_timers, "decode")
         
-    prof_res = DeviceTimer.gather_all_timers(device_timers)
-    print(prof_res)
+    timer_results = DeviceTimer.gather_all_timers(device_timers)
+    save_experiment_config(timer_results, profiling_result_path, "device_timer_results.json")

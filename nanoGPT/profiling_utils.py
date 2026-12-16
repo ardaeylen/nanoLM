@@ -25,11 +25,13 @@ def sync_device(device_type: str):
 
 @dataclass
 class MetricResults:
-    mean: float = 0.0
-    std: float = 0.0
-    p50: float = 0.0
-    p95: float = 0.0
-    p99: float = 0.0
+    mean: float = None
+    std: float = None
+    p50: float = None
+    p95: float = None
+    p99: float = None
+    success: int = 0
+    failure: int = 0
 
 
 @dataclass
@@ -123,8 +125,9 @@ class DeviceTimer:
         operation_metric_result = {}
         for op_label, elapsed_times in self.recorded_steps.items():
             elapsed_times_arr = np.array(elapsed_times)
-            zero_mask = ~np.isnan(elapsed_times_arr)
-            operation_metric_result[op_label] = asdict(summarize(elapsed_times_arr[zero_mask]))
+            nan_mask = ~np.isnan(elapsed_times_arr)
+            failure_num = len(elapsed_times_arr) - sum(nan_mask)
+            operation_metric_result[op_label] = asdict(summarize(elapsed_times_arr[nan_mask], failure_num))
         return operation_metric_result
     @staticmethod
     def gather_all_timers(device_timers: dict[str, DeviceTimer]):
@@ -189,23 +192,31 @@ def device_profiler_session(
         for h in handles:
             h.remove()
     
+def mask_out_zero_measurements(measurement_list: np.array):
+    non_zero_measurements = measurement_list != 0
+    failure_num = len(measurement_list) - sum(non_zero_measurements)
+    return measurement_list[non_zero_measurements], failure_num, non_zero_measurements
 
 def get_latency_result(ttft_list: list , tpot_list: list, itls_list: list, generated_token_lengths: list, prompt_token_lengths: list) -> LatencyResult:
+    # Convert them to array to mask out zero values (not measured/failure)
     ttft_list = np.array(ttft_list)
     tpot_list = np.array(tpot_list)
     generated_token_lengths = np.array(generated_token_lengths)
     prompt_token_lengths = np.array(prompt_token_lengths)
-    
-    ttft_metrics = summarize(ttft_list)
-    tpot_metrics = summarize(tpot_list)
     itl_list_cumulative = np.array([itl for itl_list in itls_list for itl in itl_list])
-    itl_metrics = summarize(itl_list_cumulative)
-    ttft_zero_out_mask = ttft_list != 0
-    tpot_zero_out_mask = tpot_list != 0
+    
+    ttft_measurements, ttft_fail_num, ttft_zero_out_mask = mask_out_zero_measurements(ttft_list)
+    tpot_measurements, tpot_fail_num, tpot_zero_out_mask = mask_out_zero_measurements(tpot_list)
+    itl_measurements, itl_fail_num, _ = mask_out_zero_measurements(itl_list_cumulative)
+
+    ttft_metrics = summarize(ttft_measurements, ttft_fail_num)
+    tpot_metrics = summarize(tpot_measurements, tpot_fail_num)
+    itl_metrics = summarize(itl_measurements, itl_fail_num)
+   
     prefill_throughputs = prompt_token_lengths[ttft_zero_out_mask] / (ttft_list[ttft_zero_out_mask] * MS_TO_S)
     decode_throughputs = generated_token_lengths[tpot_zero_out_mask] / (tpot_list[tpot_zero_out_mask] * MS_TO_S)
-    prefil_throughput_metrics = summarize(prefill_throughputs)
-    decode_throughput_metrics = summarize(decode_throughputs)
+    prefil_throughput_metrics = summarize(prefill_throughputs, ttft_fail_num)
+    decode_throughput_metrics = summarize(decode_throughputs, tpot_fail_num)
     return LatencyResult(
         ttft=ttft_metrics,
         tpot=tpot_metrics,
@@ -214,12 +225,13 @@ def get_latency_result(ttft_list: list , tpot_list: list, itls_list: list, gener
         decode_throughput= decode_throughput_metrics
     )
     
-def summarize(sample_arr: np.array) -> MetricResults:
+def summarize(sample_arr: np.array, failure: int) -> MetricResults:
     if sample_arr.size == 0:
-        return None
+        return MetricResults(failure = int(failure))
+    success = len(sample_arr)
     p50, p95, p99 = np.percentile(sample_arr, [50, 95, 99])
     mean, std = np.mean(sample_arr), np.std(sample_arr)
-    return MetricResults(mean=float(mean), std=float(std), p50=float(p50), p95=float(p95), p99=float(p99))
+    return MetricResults(mean=float(mean), std=float(std), p50=float(p50), p95=float(p95), p99=float(p99), success= int(success), failure= int(failure))
 
 def get_profile_result_path(profile_cfg: ProfileConfig, model_run_dir: str):
     device = profile_cfg.device
