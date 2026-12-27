@@ -1,0 +1,25 @@
+[build-system]
+requires = ["setuptools >= 61"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "lmforge"
+version = "0.0.1"
+description = "lmforge is an LLM stack for training as well as a vLLM style inference server."
+requires-python = ">=3.11"
+dependencies = [
+    "torch>=2.14",
+    "numpy>=2.5",
+    "datasets>=5.0",
+    "tqdm>=4.70",
+    "regex>=2026.9",
+]
+
+[project.optional-dependencies]
+dev = ["pytest"]
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]

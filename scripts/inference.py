@@ -1,15 +1,9 @@
 import torch
-import os
-import sys
-
-sys.path.insert(
-    0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "Tokenizer")
-)
 import argparse
 from pathlib import Path
-from RegexTokenizer import RegexTokenizer
-from utils import load_checkpoint, load_model_config, identify_model_files
-from model import define_model_from_config, ModelConfig
+from lmforge.tokenizer.regex_tokenizer import RegexTokenizer
+from lmforge.utils.general_utils import load_checkpoint, load_model_config, identify_model_files
+from lmforge.models.model import define_model_from_config, ModelConfig
 import time
 
 def parse_inference_args():
@@ -38,11 +32,12 @@ def parse_inference_args():
 
 if __name__ == "__main__":
     args = parse_inference_args()
+    torch.manual_seed(42)
     model_run_dir = args.model_run_dir
     device = args.device
     max_generation_tokens = args.max_generation_tokens
 
-    tokenizer_path, model_config_path, pretrained_model_path = identify_model_files(
+    model_abs_path, tokenizer_path, model_config_path, pretrained_model_path = identify_model_files(
         model_run_dir
     )
     tokenizer = RegexTokenizer.load(tokenizer_path)
@@ -63,6 +58,15 @@ if __name__ == "__main__":
 
     model.eval()
 
-    for gen_tok_idx in model.generate(torch.tensor([tokenizer_eot_token]).unsqueeze(0).to(device), max_generation_tokens):
+    input_token_ids = tokenizer.encode("Tom ")
+    print(input_token_ids)
+    output_token_ids = []
+    for gen_tok_idx in model.generate(torch.tensor(input_token_ids).unsqueeze(0).to(device), max_generation_tokens):
         print(tokenizer.decode([gen_tok_idx]), end="", flush=True)
+        output_token_ids.append(gen_tok_idx)
         time.sleep(0.08)
+    print(output_token_ids)
+    prev_infer = {"seed": 42, "input_token_ids": input_token_ids, "output_token_ids":output_token_ids}
+    import json
+    with open("prev_config.json", "w") as json_file:
+        json.dump(prev_infer, json_file)

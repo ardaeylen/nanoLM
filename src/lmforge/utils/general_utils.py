@@ -6,15 +6,19 @@ import json
 from pathlib import Path
 import platform
 import subprocess
+from lmforge.paths import *
+
+def get_model_run_abs_path(model_rel_path: str):
+    model_run_dir = (
+            Path(model_rel_path)
+            if os.path.isabs(model_rel_path)
+            else CHECKPOINTS_PATH / Path(model_rel_path)
+        )
+    return model_run_dir
 
 def identify_model_files(model_run_dir):
-    script_path = Path(os.path.dirname(os.path.abspath(__file__)))
-    project_folder_path = script_path.parent
-    model_run_dir = (
-        Path(model_run_dir)
-        if os.path.isabs(model_run_dir)
-        else project_folder_path / Path(model_run_dir)
-    )
+
+    model_run_dir = get_model_run_abs_path(model_run_dir)
 
     tokenizer_path = [
         t_path for t_path in model_run_dir.glob("*tokenizer*.json") if t_path.is_file()
@@ -26,16 +30,12 @@ def identify_model_files(model_run_dir):
     tokenizer_path = tokenizer_path[0]
     pretrained_model_path = model_run_dir / "model.pth"
     model_config_path = model_run_dir / "model_config.json"
-    return tokenizer_path, model_config_path, pretrained_model_path
+    return model_run_dir, tokenizer_path, model_config_path, pretrained_model_path
 
 
 def get_date_time_str():
     timestamp_str = datetime.now().strftime("%Y%m%d_%H%M%S")
     return timestamp_str
-
-
-def save_checkpoint(model, path):
-    torch.save(model.state_dict(), path)
 
 
 def load_checkpoint(model_skeleton, path, device):
@@ -58,17 +58,6 @@ def load_model_config(model_config_dir):
         cfg_dict = json.load(f)
     return cfg_dict
 
-
-@dataclass
-class TrainConfig:
-    max_context_len: int = 128
-    epochs: int = 5000
-    batch_size: int = 64
-    seed: int = 42
-    device: str = "mps"
-    learning_rate: float = 1e-3
-    eval_freq: int = 100
-    eval_iter_per_split: int = 16
 
 @dataclass
 class HardwareConfig:

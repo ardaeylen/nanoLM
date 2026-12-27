@@ -1,21 +1,7 @@
 import torch
 import torch.nn as nn
 import torch.nn.functional as F
-from dataclasses import dataclass
-
-
-
-@dataclass
-class ModelConfig:
-    vocab_size: int
-    eot_id: int 
-    model_type: str = "swatransformer"
-    positional_encoding: str = "rope"
-    num_heads: int = 16
-    hidden_dim: int = 512
-    max_context_len: int = 128
-    num_blocks: int = 4
-    window_size: int = 32
+from .config import ModelConfig
 
 class BigramLanguageModel(nn.Module):
     def __init__(self, vocab_size, hidden_dim, max_context_length):
@@ -1063,19 +1049,3 @@ def define_model_from_config(config: ModelConfig):
             return CausalTransformerAbsolutePos(config)
         case _:
             raise ValueError("For now available model and positional encoding combinations are SWA-Rope, Causal-Rope, Causal-Abs")
-
-
-
-if __name__ == "__main__":
-    # block = AttentionBlock(128, 16, 32, 36)
-
-    # rand_int = torch.rand((4, 8, 128))
-
-    # features, masked_weights = block(rand_int)
-
-    # model = MultiHeadAttention(128, 4, 32, 32, 256)
-    # rand_int = torch.rand((4, 86, 128))
-    # features = model(rand_int)
-    # print(features.shape)
-    # print(masked_weights.shape)
-    pass

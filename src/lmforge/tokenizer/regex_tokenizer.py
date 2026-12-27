@@ -1,4 +1,4 @@
-from tokenizer_base import TokenizerBase
+from .base_tokenizer import TokenizerBase
 import regex as re
 from collections import Counter
 from typing import Optional, List

@@ -1,18 +1,11 @@
 import torch
-from model import define_model_from_config, ModelConfig
-from tqdm import tqdm
-import sys
-import os
+from lmforge.models.model import define_model_from_config, ModelConfig
 import numpy as np
 import argparse
-from utils import save_checkpoint, get_date_time_str, TrainConfig, save_experiment_config
-from shutil import copy2 
-sys.path.insert(
-    0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "Tokenizer")
-)
-
-from RegexTokenizer import RegexTokenizer
-
+from lmforge.utils.general_utils import save_experiment_config
+from lmforge.tokenizer.regex_tokenizer import RegexTokenizer
+from lmforge.training.training_utils import TrainConfig, create_model_checkpoint_path
+from lmforge.training.train import train
 
 def parse_training_arguments():
     parser = argparse.ArgumentParser(
@@ -91,7 +84,7 @@ def parse_training_arguments():
         "--tokenizer-config-path",
         type=str,
         default="tokenizer_8k.json",
-        help="Path of tokenizer config relative to project folder or absolute path.",
+        help="Path of tokenizer config relative to data/tokenizer/ folder or absolute path.",
     )
     parser.add_argument(
         "--pre-tok-data-name",
@@ -104,110 +97,18 @@ def parse_training_arguments():
     return args
 
 
-def get_batch(split, train_set, validation_set, context_length, batch_size):
-    data = train_set if split == "train" else validation_set
-    starting_idxes_batch = torch.randint(len(data) - context_length, (batch_size,))
-    x = torch.stack(
-        [
-            torch.tensor(
-                data[starting_idx : starting_idx + context_length], dtype=torch.long
-            )
-            for starting_idx in starting_idxes_batch
-        ]
-    )
-    y = torch.stack(
-        [
-            torch.tensor(
-                data[starting_idx + 1 : starting_idx + context_length + 1],
-                dtype=torch.long,
-            )
-            for starting_idx in starting_idxes_batch
-        ]
-    )
-    return x, y
-
-
-def train(model, train_set, validation_set, config, model_saving_path):
-    optimizer = torch.optim.AdamW(model.parameters(), lr=config.learning_rate)
-    min_valid_loss = float("inf")
-    for epoch in tqdm(range(config.epochs)):
-
-        if epoch % config.eval_freq == 0:
-            losses = evaluate_both_sets(
-                model,
-                train_set,
-                validation_set,
-                config
-            )
-            print(f"Train loss {losses['train']} Test loss: {losses['test']}")
-            if losses["test"] < min_valid_loss:
-                save_checkpoint(model, model_saving_path)
-                min_valid_loss = losses["test"]
-        x, y = get_batch(
-            "train", train_set, validation_set, config.max_context_len, config.batch_size
-        )
-        x = x.to(config.device)
-        y = y.to(config.device)
-
-        _, loss, _ = model(x, y)
-
-        optimizer.zero_grad()
-        loss.backward()
-        optimizer.step()
-    return loss.item()
-
-
-@torch.no_grad()
-def evaluate_both_sets(
-    model,
-    train_set,
-    validation_set,
-    config
-):
-    out = {}
-    model.eval()
-    for split in ["train", "test"]:
-        losses = torch.zeros(config.eval_iter_per_split)
-        for iter in range(config.eval_iter_per_split):
-            x, y = get_batch(
-                split, train_set, validation_set, config.max_context_len, config.batch_size
-            )
-            x = x.to(config.device)
-            y = y.to(config.device)
-            _, loss, _ = model(x, y)
-            losses[iter] = loss.item()
-        out[split] = losses.mean()
-    model.train()
-    return out
-
-
 if __name__ == "__main__":
     args = parse_training_arguments()
     torch.manual_seed(args.seed)
 
-
-    script_path = os.path.dirname(os.path.abspath(__file__))
-    project_folder_path = os.path.dirname(script_path)
-    run_dir = os.path.join(project_folder_path, "checkpoints", args.model_type, get_date_time_str(),)
-    if not os.path.exists(run_dir):
-        os.makedirs(run_dir, exist_ok=True)
-    model_saving_path = os.path.join(
-        run_dir,  "model.pth"
-    )
-
-    tokenizer_path = os.path.join(project_folder_path, args.tokenizer_config_path) if not os.path.isabs(args.tokenizer_config_path) else args.tokenizer_config_path
+    model_run_dir, tokenizer_cfg_path, pre_tok_data_path = create_model_checkpoint_path(args.model_type, args.tokenizer_config_path, args.pre_tok_data_name)
+   
     
-    assert os.path.isfile(tokenizer_path)
-    # Get the tokenizer to the special experiment folder in order to bring everything special for training.
-    runs_tok_path = os.path.join(run_dir, os.path.basename(tokenizer_path))
-    copy2(tokenizer_path, runs_tok_path)
-    tokenizer_path = runs_tok_path
-    
-    tokenizer = RegexTokenizer.load(tokenizer_path)
+    tokenizer = RegexTokenizer.load(tokenizer_cfg_path)
     vocab_size = tokenizer.vocab_size
     tokenizer_eot_token = tokenizer.special_tokens["<|endoftext|>"]
     data = np.memmap(
-        os.path.join(project_folder_path, "data", args.pre_tok_data_name),
+       pre_tok_data_path,
         dtype=np.uint16,
         mode="r",
     )
@@ -239,11 +140,12 @@ if __name__ == "__main__":
         max_context_len=cfg.max_context_len,
         eval_iter_per_split = args.eval_iter_per_split
     )
-    # Save configurations belong to model and training environment to the corresponding experiment directory.
-    save_experiment_config(cfg, run_dir, "model_config.json")
-    save_experiment_config(train_cfg, run_dir, "train_config.json")
 
-    loss = train(model, train_set, validation_set, train_cfg, model_saving_path)
+    # Save configurations belong to model and training environment to the corresponding experiment directory.
+    save_experiment_config(cfg, model_run_dir, "model_config.json")
+    save_experiment_config(train_cfg, model_run_dir, "train_config.json")
+
+    loss = train(model, train_set, validation_set, train_cfg, model_run_dir)
 
     model.eval()
     for gen_tok_idx in model.generate(torch.tensor([tokenizer_eot_token]).unsqueeze(0).to(args.device), 1000):

@@ -1,14 +1,14 @@
-# nanoLM
+# lmforge
 
 A small GPT-style language model written from scratch in PyTorch, from the tokenizer to the inference loop. The goal is to understand LLM inference by building it piece by piece: a byte-level BPE tokenizer, a decoder-only transformer, a KV cache, RoPE with context shifting, and sliding-window attention with a rolling-buffer cache.
 
 Every model here is trained on [TinyStories](https://huggingface.co/datasets/roneneldan/TinyStories) on a MacBook Air (M4), and every inference optimization is checked against a reference forward pass before it counts.
 
-> **Status:** work in progress. Next up: profiling (TTFT, TPOT, tokens/s, KV memory) and an evaluation script. See [Roadmap](#roadmap).
+> **Status:** work in progress. Next up: an offline inference engine (requests, a batched sampler and a `step()` loop), then an evaluation script. See [Roadmap](#roadmap).
 
 ## Highlights
 
-- **Tokenizer from scratch:** byte-level BPE with the GPT-2 split pattern and special-token handling, 8,192-token vocabulary. Its merges match an independent reference BPE, and 39/39 tests pass.
+- **Tokenizer from scratch:** byte-level BPE with the GPT-2 split pattern and special-token handling, 8,192-token vocabulary. Its merges match an independent reference BPE, and all tokenizer tests pass.
 - **Three model variants, one config system:** absolute positions, RoPE, and RoPE with sliding-window attention (SWA), all ~21M parameters and selected from one `ModelConfig`.
 - **KV cache:** prefill and decode paths, with cached logits matching a full forward pass (max difference 1.2e-5).
 - **Context shift instead of re-prefill:** when the context is full, drop the oldest tokens and rotate the cached keys back with RoPE. **5.4× faster decoding** than re-prefilling the window on every step.
@@ -82,75 +82,81 @@ In SWA the ring already decides which token leaves, so the context shift only re
 
 ## Quick start
 
-Requires Python 3.10+ (the code uses `match`).
+Requires Python 3.11+. Install the package in editable mode from the repository root (`dev` adds pytest):
 
 ```bash
-pip install torch numpy regex tqdm datasets
+pip install -e ".[dev]"
 ```
 
-**1. Get the data.** Download TinyStories and write it as one text file, with `<|endoftext|>` between stories:
+Scripts live in `scripts/` and can be run from any folder. Relative paths are resolved against fixed folders, not the current directory: tokenizer files and data against `data/tokenizer/`, run folders against `checkpoints/`.
+
+**1. Get the data.** Download TinyStories and write it as one text file, with `<|endoftext|>` between stories (run this one from the repository root, since the output path is relative):
 
 ```python
-# run from Tokenizer/
-from dataset import load_hf_dataset, seperate_dataset_sentences_with_special_token
+from lmforge.tokenizer.dataset import load_hf_dataset, seperate_dataset_sentences_with_special_token
 ds = load_hf_dataset("roneneldan/TinyStories")
-seperate_dataset_sentences_with_special_token(ds, "tinystories_sample.txt")
+seperate_dataset_sentences_with_special_token(ds, "data/tokenizer/tinystories_sample.txt")
 ```
 
-**2. Train the tokenizer.** `Tokenizer/playaround.py` trains the 8,192-token BPE on the first 10M characters and writes `tokenizer_8k.json`. Set `dataset_path` at the top of the script first.
+**2. Train the tokenizer.** Trains the 8,192-token BPE on the first 10M characters:
 
 ```bash
-python Tokenizer/playaround.py
+python scripts/tokenizer_trainer.py --tokenizer-train-data tinystories_sample.txt --output-tok-cfg-name tokenizer_8k.json
 ```
 
-Run steps 2–5 from the repository root, so `tokenizer_8k.json` and `data/` end up where training expects them.
-
-**3. Pre-tokenize.** Encodes the whole corpus once into `data/tinystories_8k.bin`, a `uint16` array that training reads with `np.memmap` (about 467M tokens, 0.93 GB).
+**3. Pre-tokenize.** Encodes the whole corpus once into `data/tokenizer/tinystories_8k.bin`, a `uint16` array that training reads with `np.memmap` (about 467M tokens, 0.93 GB):
 
 ```bash
-python Tokenizer/pre_tokenizer.py
+python scripts/pre_tokenizer.py --tokenizer-config-path tokenizer_8k.json --data-path tinystories_sample.txt --output-data-name tinystories_8k
 ```
 
 **4. Train.** Each run gets its own folder, `checkpoints/<model-type>/<date_time>/`, holding `model.pth`, `model_config.json`, `train_config.json` and a copy of the tokenizer.
 
 ```bash
-python nanoGPT/train.py --model-type causaltransformer --positional-encoding rope --device mps
+python scripts/model_trainer.py --model-type causaltransformer --positional-encoding rope --device mps
 ```
 
 ```bash
-python nanoGPT/train.py --model-type swatransformer --positional-encoding rope --window-size 32 --device mps
+python scripts/model_trainer.py --model-type swatransformer --positional-encoding rope --window-size 32 --device mps
 ```
 
-Run `python nanoGPT/train.py --help` for every option (blocks, hidden size, heads, learning rate, evaluation frequency, device).
+Run `python scripts/model_trainer.py --help` for every option (blocks, hidden size, heads, learning rate, evaluation frequency, device, tokenizer and data names).
 
-**5. Generate.** Loads the model and tokenizer from a run folder and generates from `<|endoftext|>`:
+**5. Generate.** Loads the model and tokenizer from a run folder (relative to `checkpoints/`) and generates from `<|endoftext|>`:
 
 ```bash
-python nanoGPT/inference.py --model-run-dir checkpoints/causaltransformer/<run> --max-generation-tokens 500 --device cpu
+python scripts/inference.py --model-run-dir causaltransformer/<run> --max-generation-tokens 500 --device cpu
+```
+
+**6. Profile.** Measures TTFT, TPOT and throughput for a run folder; results go to `<run>/profile/`:
+
+```bash
+python scripts/profile_models.py --model-run-dir causaltransformer/<run> --device mps
 ```
 
 **Tests:**
 
 ```bash
-python tests/test_tokenizer.py
+pytest
 ```
+
+The tokenizer tests need `data/tokenizer/tiny_shakespeare.txt` and are skipped without it.
 
 ## Repository layout
 
 ```
-Tokenizer/
-  tokenizer_base.py    byte-level BPE: training, encode/decode, special tokens, save/load
-  RegexTokenizer.py    GPT-2 / GPT-4 split patterns on top of the base tokenizer
-  dataset.py           TinyStories download and pre-tokenization to a uint16 .bin
-  playaround.py        trains the 8K tokenizer
-  pre_tokenizer.py     writes data/tinystories_8k.bin
-nanoGPT/
-  model.py             attention variants, RoPE, KV cache, context shift, SWA + rolling buffer
-  train.py             training loop, run folders, configs
-  inference.py         loads a run folder and generates
-  utils.py             checkpoints, configs
-tests/
-  test_tokenizer.py    39 tokenizer tests, including an independent reference BPE
+pyproject.toml           package metadata; `pip install -e .` makes `lmforge` importable everywhere
+src/lmforge/
+  paths.py               the one place that knows where checkpoints/ and data/ live
+  tokenizer/             byte-level BPE (base + GPT-2/GPT-4 regex split), TinyStories download, pre-tokenization
+  models/                ModelConfig; attention variants, RoPE, KV cache, context shift, SWA + rolling buffer
+  training/              training loop, run folders, checkpoint saving
+  profiling/             device timers, torch.profiler sessions, latency results (TTFT, TPOT)
+  engine/                inference engine: requests, sampling params, batched sampler
+  utils/                 checkpoint and config loading, hardware info
+scripts/                 thin command-line entry points: tokenizer_trainer, pre_tokenizer, model_trainer, inference, profile_models
+tests/                   pytest: every module imports, tokenizer (incl. an independent reference BPE), sampler
+checkpoints/  data/      run folders and datasets (gitignored)
 ```
 
 ## Roadmap

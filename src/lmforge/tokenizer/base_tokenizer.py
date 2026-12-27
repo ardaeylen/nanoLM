@@ -1,5 +1,6 @@
 import json
 from typing import Optional, List
+
 class TokenizerBase:
     def __init__(self, min_frequency: int = 2, special_tokens : Optional[List[str]] = None):
         self.merges = {}

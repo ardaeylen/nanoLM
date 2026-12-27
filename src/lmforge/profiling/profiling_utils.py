@@ -4,7 +4,7 @@ import time
 from dataclasses import dataclass
 import numpy as np
 from pathlib import Path
-from utils import HardwareConfig, get_date_time_str
+from lmforge.utils.general_utils import HardwareConfig, get_date_time_str
 from torch.profiler import (
     profile,
     schedule,
@@ -13,7 +13,7 @@ from torch.profiler import (
     tensorboard_trace_handler,
 )
 import contextlib
-from model import MultiHeadAttention, MultiHeadAttentionRoPE, MultiHeadSWAAttentionRoPE
+from lmforge.models.model import MultiHeadAttention, MultiHeadAttentionRoPE, MultiHeadSWAAttentionRoPE
 MS_TO_S = 1e-3
 from dataclasses import asdict
 
