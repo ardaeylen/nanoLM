@@ -23,7 +23,7 @@ def parse_pretok_arguments():
     parser.add_argument(
         "--output-data-name",
         type=str,
-        default="",
+        default="tinystories_8k.bin",
         help="Name of the data pretokenized.",
     )
     args = parser.parse_args()

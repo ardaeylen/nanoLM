@@ -1,8 +1,7 @@
 import torch
 import argparse
-from pathlib import Path
 from lmforge.tokenizer.regex_tokenizer import RegexTokenizer
-from lmforge.utils.general_utils import load_checkpoint, load_model_config, identify_model_files
+from lmforge.utils.checkpoint import load_checkpoint, load_model_config, identify_model_files
 from lmforge.models.model import define_model_from_config, ModelConfig
 import time
 

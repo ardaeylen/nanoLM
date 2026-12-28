@@ -1,8 +1,8 @@
 import torch
-from lmforge.models.model import define_model_from_config, ModelConfig
 import numpy as np
 import argparse
-from lmforge.utils.general_utils import save_experiment_config
+from lmforge.models.model import define_model_from_config, ModelConfig
+from lmforge.utils.general import save_experiment_config
 from lmforge.tokenizer.regex_tokenizer import RegexTokenizer
 from lmforge.training.training_utils import TrainConfig, create_model_checkpoint_path
 from lmforge.training.train import train

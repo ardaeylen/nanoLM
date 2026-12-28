@@ -2,7 +2,9 @@ import torch
 import argparse
 from pathlib import Path
 from lmforge.tokenizer.regex_tokenizer import RegexTokenizer
-from lmforge.utils.general_utils import load_checkpoint, load_model_config, identify_model_files, save_experiment_config, get_hardware_config
+from lmforge.utils.general import save_experiment_config
+from lmforge.utils.hardware import get_hardware_config
+from lmforge.utils.checkpoint import load_checkpoint, load_model_config, identify_model_files
 from lmforge.models.config import ModelConfig
 from lmforge.models.model import define_model_from_config
 from lmforge.profiling.profiling_utils import ProfileConfig, get_profile_result_path

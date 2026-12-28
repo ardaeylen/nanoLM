@@ -1,7 +1,7 @@
 from dataclasses import dataclass
 from torch import save
-from lmforge.paths import *
-from lmforge.utils.general_utils import get_date_time_str
+from lmforge.paths import CHECKPOINTS_PATH
+from lmforge.utils.general import get_date_time_str
 from lmforge.tokenizer.tokenizer_utils import prepare_tokenizer_path
 from pathlib import Path
 import os

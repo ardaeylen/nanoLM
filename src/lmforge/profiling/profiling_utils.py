@@ -4,7 +4,8 @@ import time
 from dataclasses import dataclass
 import numpy as np
 from pathlib import Path
-from lmforge.utils.general_utils import HardwareConfig, get_date_time_str
+from lmforge.utils.hardware import HardwareConfig
+from lmforge.utils.general import get_date_time_str
 from torch.profiler import (
     profile,
     schedule,
